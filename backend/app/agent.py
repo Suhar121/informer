@@ -8,6 +8,7 @@ from sqlmodel import Session, col, select
 
 from . import db
 from .db import utcnow
+from .languages import is_english, language_name
 from .llm import LLMClient, LLMError, client_from_settings
 from .models import Call, Message, Settings, Task
 from .settings_repo import get_settings
@@ -37,6 +38,9 @@ def build_system_prompt(s: Settings, now: datetime, task: Optional[Task]) -> str
             f"You are calling the user for the scheduled task '{task.title}'. "
             f"Instruction: {task.instruction.strip() or task.title}"
         )
+    if not is_english(s.language):
+        name = language_name(s.language)
+        parts.append(f"Always reply in {name}, in natural conversational {name}, even if earlier messages were in another language.")
     parts.append("Your replies are spoken aloud: no markdown, no lists, no emojis.")
     return "\n".join(p for p in parts if p)
 

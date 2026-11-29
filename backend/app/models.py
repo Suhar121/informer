@@ -30,9 +30,21 @@ class Settings(SQLModel, table=True):
     voice_engine: str = "browser"  # browser | deepgram
     deepgram_api_key: str = ""
     deepgram_voice: str = "aura-2-thalia-en"
+    language: str = "en-US"
 
 
 class SettingsPatch(SQLModel):
+    language: Optional[str] = None
+
+    @field_validator("language")
+    @classmethod
+    def _lang(cls, v: Optional[str]) -> Optional[str]:
+        from .languages import LANGUAGES
+
+        if v is not None and v not in LANGUAGES:
+            raise ValueError(f"unsupported language '{v}'")
+        return v
+
     voice_engine: Optional[Literal["browser", "deepgram"]] = None
     deepgram_api_key: Optional[str] = None
     deepgram_voice: Optional[str] = None

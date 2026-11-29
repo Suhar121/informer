@@ -6,6 +6,29 @@ export interface SpeakOpts {
   rate?: number;
   /** "deepgram" fetches audio from the backend (key stays server-side); falls back to the browser voice on failure. */
   engine?: "browser" | "deepgram";
+  /** BCP-47 language, e.g. "hi-IN": picks a matching browser voice. */
+  lang?: string;
+}
+
+const base = (lang?: string) => (lang || "").split("-")[0].toLowerCase();
+
+/** Speak options from saved settings. Deepgram is used only if the chosen Deepgram voice speaks the language. */
+export function speakOptsFor(s: {
+  voice_name?: string; voice_rate?: number; voice_engine?: string; deepgram_voice?: string; language?: string;
+} | null | undefined): SpeakOpts {
+  const lang = s?.language || navigator.language;
+  const dgOk = s?.voice_engine === "deepgram" && !!s.deepgram_voice && s.deepgram_voice.toLowerCase().endsWith("-" + base(lang));
+  return { voiceName: s?.voice_name || undefined, rate: s?.voice_rate ?? 1, engine: dgOk ? "deepgram" : "browser", lang };
+}
+
+/** Best browser voice: the named one if it speaks the language, else exact locale, else same base language. */
+export function pickVoice(voiceName: string | undefined, lang: string | undefined): SpeechSynthesisVoice | undefined {
+  if (!hasSynth) return undefined;
+  const all = speechSynthesis.getVoices();
+  const named = all.find((v) => v.name === voiceName);
+  if (named && (!lang || base(named.lang) === base(lang))) return named;
+  if (!lang) return named;
+  return all.find((v) => v.lang.toLowerCase() === lang.toLowerCase()) ?? all.find((v) => base(v.lang) === base(lang));
 }
 
 /** Speaks a reply while it is still streaming in: each finished sentence is spoken right away. */
@@ -20,28 +43,30 @@ export interface VoiceEngine {
   canListen: boolean;
   canSpeak: boolean;
   /** Resolves with the final transcript ("" on silence). Rejects with Error("mic-denied"). */
-  listen(onInterim: (text: string) => void): Promise<string>;
+  listen(onInterim: (text: string) => void, lang?: string): Promise<string>;
   speak(text: string, opts?: SpeakOpts): Promise<void>;
   createSpeaker(opts?: SpeakOpts): Speaker;
   stop(): void;
 }
 
-const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 const hasSynth = "speechSynthesis" in window;
+const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
 let recognition: any = null;
 let speakToken = 0; // bumping it cancels every speaker in flight
 let audioEl: HTMLAudioElement | null = null;
 const wakers = new Set<() => void>(); // lets stop() release speakers waiting for text
 
-// A sentence ends at . ! ? … (plus closing quotes/brackets) followed by whitespace, or at a newline.
-const SENTENCE = /^([\s\S]*?[.!?…]+["'”’)\]]*)\s+/;
+// A sentence ends at . ! ? … (plus closing quotes/brackets) followed by whitespace,
+// at Hindi/Devanagari danda (। ॥) or CJK 。！？ (no space needed), or at a newline.
+const SENTENCE = /^([\s\S]*?(?:[.!?…]+["'”’)\]]*(?=\s)|[।॥。！？]+))\s*/;
 const LINE = /^([^\n]*)\n+/;
 
-function speakOne(text: string, voice: SpeechSynthesisVoice | undefined, rate: number): Promise<void> {
+function speakOne(text: string, voice: SpeechSynthesisVoice | undefined, rate: number, lang?: string): Promise<void> {
   return new Promise((resolve) => {
     const u = new SpeechSynthesisUtterance(text);
     if (voice) u.voice = voice;
+    if (lang) u.lang = lang;
     u.rate = rate;
     const guard = window.setTimeout(resolve, 4000 + text.length * 90); // Chrome sometimes never fires onend
     const done = () => {
@@ -110,7 +135,7 @@ function createSpeaker(opts: SpeakOpts = {}): Speaker {
   };
 
   const loop = (async () => {
-    const voice = hasSynth ? speechSynthesis.getVoices().find((v) => v.name === opts.voiceName) : undefined;
+    const voice = pickVoice(opts.voiceName, opts.lang);
     while (live()) {
       const item = queue.shift();
       if (!item) {
@@ -138,7 +163,7 @@ function createSpeaker(opts: SpeakOpts = {}): Speaker {
           }
         }
       }
-      if (hasSynth && live()) await speakOne(item.text, voice, rate);
+      if (hasSynth && live()) await speakOne(item.text, voice, rate, opts.lang);
     }
     // drop any prefetched audio we won't play
     queue.forEach((q) => q.audio?.then((u) => u && URL.revokeObjectURL(u)));
@@ -172,12 +197,12 @@ export const browserVoice: VoiceEngine = {
   canListen: !!SR,
   canSpeak: hasSynth,
 
-  listen(onInterim) {
+  listen(onInterim, lang) {
     return new Promise((resolve, reject) => {
       if (!SR) return reject(new Error("unsupported"));
       const r = new SR();
       recognition = r;
-      r.lang = navigator.language || "en-US";
+      r.lang = lang || navigator.language || "en-US";
       r.interimResults = true;
       r.continuous = false;
       r.maxAlternatives = 1;

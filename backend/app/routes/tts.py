@@ -1,3 +1,5 @@
+from typing import Optional
+
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
@@ -5,7 +7,8 @@ from sqlmodel import Session
 
 from ..db import get_session
 from ..settings_repo import get_settings
-from ..tts import DEEPGRAM_VOICES, TTSError, deepgram_speak
+from ..languages import LANGUAGES
+from ..tts import TTSError, deepgram_speak, deepgram_voices
 
 router = APIRouter(prefix="/api")
 
@@ -14,9 +17,15 @@ class SpeakIn(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
 
 
+@router.get("/languages")
+def languages():
+    return [{"code": c, "name": n} for c, n in LANGUAGES.items()]
+
+
 @router.get("/tts/voices")
-def voices():
-    return {"deepgram": DEEPGRAM_VOICES}
+async def voices(language: Optional[str] = None, session: Session = Depends(get_session)):
+    s = get_settings(session)
+    return {"deepgram": await deepgram_voices(s.deepgram_api_key, language or s.language)}
 
 
 @router.post("/tts")

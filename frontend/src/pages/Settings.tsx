@@ -1,14 +1,57 @@
 import { useEffect, useState } from "react";
-import { api, errorText, type Provider, type Settings as S } from "../api";
+import { api, errorText, type Language, type Provider, type Settings as S } from "../api";
 import { registerPush } from "../components/EnableCalls";
 import { useCalls } from "../CallContext";
-import { browserVoice } from "../voice";
+import { browserVoice, speakOptsFor } from "../voice";
+
+// Sample lines for "Preview voice" (no model call, nothing saved to chat).
+const GREETINGS: Record<string, (n: string) => string> = {
+  en: (n) => `Hi, this is ${n}. How can I help you today?`,
+  hi: (n) => `नमस्ते, मैं ${n} हूँ। आज मैं आपकी क्या मदद कर सकती हूँ?`,
+  ur: (n) => `السلام علیکم، میں ${n} ہوں۔ میں آپ کی کیا مدد کر سکتی ہوں؟`,
+  bn: (n) => `নমস্কার, আমি ${n}। আমি কীভাবে সাহায্য করতে পারি?`,
+  pa: (n) => `ਸਤ ਸ੍ਰੀ ਅਕਾਲ, ਮੈਂ ${n} ਹਾਂ।`,
+  mr: (n) => `नमस्कार, मी ${n} आहे.`,
+  gu: (n) => `નમસ્તે, હું ${n} છું.`,
+  ta: (n) => `வணக்கம், நான் ${n}.`,
+  te: (n) => `నమస్కారం, నేను ${n}.`,
+  kn: (n) => `ನಮಸ್ಕಾರ, ನಾನು ${n}.`,
+  ml: (n) => `നമസ്കാരം, ഞാൻ ${n} ആണ്.`,
+  ar: (n) => `مرحباً، أنا ${n}. كيف يمكنني مساعدتك؟`,
+  es: (n) => `Hola, soy ${n}. ¿En qué puedo ayudarte hoy?`,
+  fr: (n) => `Bonjour, je suis ${n}. Comment puis-je vous aider ?`,
+  de: (n) => `Hallo, ich bin ${n}. Wie kann ich helfen?`,
+  it: (n) => `Ciao, sono ${n}. Come posso aiutarti?`,
+  pt: (n) => `Olá, eu sou ${n}. Como posso ajudar?`,
+  nl: (n) => `Hallo, ik ben ${n}. Waarmee kan ik helpen?`,
+  ru: (n) => `Привет, я ${n}. Чем могу помочь?`,
+  tr: (n) => `Merhaba, ben ${n}. Size nasıl yardımcı olabilirim?`,
+  pl: (n) => `Cześć, jestem ${n}. Jak mogę pomóc?`,
+  id: (n) => `Halo, saya ${n}. Ada yang bisa saya bantu?`,
+  ja: (n) => `こんにちは、${n}です。何かお手伝いできますか？`,
+  ko: (n) => `안녕하세요, ${n}입니다. 무엇을 도와드릴까요?`,
+  zh: (n) => `你好，我是${n}。有什么可以帮你的吗？`,
+};
+
+function voiceLabel(v: string): string {
+  const m = v.match(/^aura(?:-2)?-(.+)-([a-z]{2})$/);
+  return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1) : v;
+}
 
 export default function Settings() {
   const [s, setS] = useState<S | null>(null);
   const [providers, setProviders] = useState<Record<string, Provider>>({});
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
-  const [dgVoices, setDgVoices] = useState<string[]>([]);
+  const [dgVoices, setDgVoices] = useState<string[] | null>(null);
+  const [languages, setLanguages] = useState<Language[]>([]);
+  const lang = s?.language;
+
+  // Deepgram voices depend on the language.
+  useEffect(() => {
+    if (!lang) return;
+    setDgVoices(null);
+    api.getTtsVoices(lang).then((v) => setDgVoices(v.deepgram)).catch(() => setDgVoices([]));
+  }, [lang]);
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
@@ -18,7 +61,7 @@ export default function Settings() {
   useEffect(() => {
     api.getSettings().then(setS).catch((e) => setError(errorText(e)));
     api.getProviders().then(setProviders).catch(() => {});
-    api.getTtsVoices().then((v) => setDgVoices(v.deepgram)).catch(() => {});
+    api.getLanguages().then(setLanguages).catch(() => {});
     const load = () => setVoices(window.speechSynthesis?.getVoices() ?? []);
     load();
     window.speechSynthesis?.addEventListener?.("voiceschanged", load);
@@ -32,6 +75,8 @@ export default function Settings() {
     setSaved("");
   };
   const preset = providers[s.provider];
+  const langBase = s.language.split("-")[0].toLowerCase();
+  const langVoices = voices.filter((v) => v.lang.toLowerCase().split(/[-_]/)[0] === langBase);
 
   const save = async () => {
     setError("");
@@ -63,9 +108,8 @@ export default function Settings() {
 
   const preview = async () => {
     if (s.voice_engine === "deepgram" && !(await save())) return; // the backend needs the saved key/voice
-    browserVoice.speak(`Hi${s.user_name ? " " + s.user_name : ""}, this is ${s.agent_name}.`, {
-      voiceName: s.voice_name || undefined, rate: s.voice_rate, engine: s.voice_engine,
-    });
+    const greet = GREETINGS[s.language.split("-")[0]] ?? GREETINGS.en;
+    browserVoice.speak(greet(s.agent_name), speakOptsFor(s));
   };
 
   return (
@@ -130,6 +174,17 @@ export default function Settings() {
         </label>
       </div>
 
+      <h2>Language</h2>
+      <div className="card">
+        <label className="field" style={{ marginBottom: 6 }}>
+          <span>Conversation language</span>
+          <select value={s.language} onChange={(e) => { setS({ ...s, language: e.target.value, voice_name: "" }); setSaved(""); }}>
+            {languages.map((l) => <option key={l.code} value={l.code}>{l.name}</option>)}
+          </select>
+        </label>
+        <p className="muted small" style={{ margin: 0 }}>The agent listens, replies and speaks in this language.</p>
+      </div>
+
       <h2>Voice</h2>
       <div className="card">
         <label className="field">
@@ -150,18 +205,24 @@ export default function Settings() {
             <label className="field">
               <span>Deepgram voice</span>
               <select value={s.deepgram_voice} onChange={(e) => set("deepgram_voice", e.target.value)}>
-                {dgVoices.map((v) => <option key={v} value={v}>{v.replace(/^aura-2-|-en$/g, "").replace(/^./, (c) => c.toUpperCase())}</option>)}
+                {!dgVoices?.includes(s.deepgram_voice) && <option value={s.deepgram_voice}>{s.deepgram_voice}</option>}
+                {dgVoices?.map((v) => <option key={v} value={v}>{voiceLabel(v)}</option>)}
               </select>
             </label>
-            <p className="muted small" style={{ marginTop: -6 }}>If Deepgram can't be reached, the agent falls back to the browser voice.</p>
+            {dgVoices && dgVoices.length === 0 ? (
+              <p className="warn" style={{ marginTop: -6 }}>Deepgram has no voices for this language yet, so the browser voice will be used.</p>
+            ) : (
+              <p className="muted small" style={{ marginTop: -6 }}>If Deepgram can't be reached, the agent falls back to the browser voice.</p>
+            )}
           </>
         ) : (
           <label className="field">
             <span>Voice</span>
             <select value={s.voice_name} onChange={(e) => set("voice_name", e.target.value)}>
               <option value="">Browser default</option>
-              {voices.map((v) => <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>)}
+              {langVoices.map((v) => <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>)}
             </select>
+            {langVoices.length === 0 && <span className="warn">This browser has no {languages.find((l) => l.code === s.language)?.name} voice installed; it will use its default voice.</span>}
           </label>
         )}
         <label className="field">

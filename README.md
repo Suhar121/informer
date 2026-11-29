@@ -23,6 +23,9 @@ The first run installs everything and builds the app, then opens http://localhos
    - **NVIDIA:** pick *NVIDIA NIM*, paste your `nvapi-…` key, model e.g. `meta/llama-3.3-70b-instruct`.
    - **Better voice (optional):** under *Voice*, choose **Deepgram**, paste your Deepgram key, pick a
      voice and press **Preview voice**. If Deepgram fails mid-call the agent falls back to the browser voice.
+   - **Language:** under *Language*, pick one of 29 languages (Hindi, Urdu, Tamil, Spanish, Arabic,
+     Japanese…). The agent listens, replies and speaks in it. Deepgram has voices for English, Spanish,
+     German, French and Japanese; for other languages the browser's voice is used automatically.
 2. Click **Enable calls** on the banner and allow notifications and the microphone.
 3. On **Tasks**, add a task a couple of minutes ahead, and wait for the call.
 

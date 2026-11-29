@@ -5,7 +5,7 @@ import { useCalls } from "../CallContext";
 import { RingingView, conflictMessage } from "../components/IncomingCall";
 import { IconKeyboard, IconMic, IconMicOff, IconPhone, IconSend } from "../icons";
 import { startRingtone, stopRingtone } from "../ringtone";
-import { browserVoice as voice } from "../voice";
+import { speakOptsFor, browserVoice as voice } from "../voice";
 
 type Phase = "connecting" | "speaking" | "listening" | "thinking" | "idle" | "typing";
 interface Line { role: "user" | "assistant"; content: string }
@@ -55,7 +55,7 @@ export default function CallScreen() {
     if (!alive.current) return;
     setPhase("speaking");
     const s = settingsRef.current;
-    await voice.speak(text, { voiceName: s?.voice_name || undefined, rate: s?.voice_rate ?? 1, engine: s?.voice_engine });
+    await voice.speak(text, speakOptsFor(s));
     if (alive.current) listenTurn();
   };
 
@@ -67,7 +67,7 @@ export default function CallScreen() {
     setInterim("");
     let text = "";
     try {
-      text = await voice.listen(setInterim);
+      text = await voice.listen(setInterim, settingsRef.current?.language);
     } catch (e) {
       if ((e as Error).message === "mic-denied") {
         setBanner("Microphone is blocked. Allow it in the address bar, or type instead.");
@@ -90,7 +90,7 @@ export default function CallScreen() {
   const streamTurn = async (run: (onDelta: (d: string) => void) => Promise<string>) => {
     setPhase("thinking");
     const s = settingsRef.current;
-    const speaker = voice.createSpeaker({ voiceName: s?.voice_name || undefined, rate: s?.voice_rate ?? 1, engine: s?.voice_engine });
+    const speaker = voice.createSpeaker(speakOptsFor(s));
     let started = false;
     const onDelta = (d: string) => {
       if (!alive.current) return;

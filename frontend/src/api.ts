@@ -15,6 +15,12 @@ export interface Settings {
   voice_engine: "browser" | "deepgram";
   deepgram_api_key: string; // masked on read
   deepgram_voice: string;
+  language: string; // BCP-47, e.g. "hi-IN"
+}
+
+export interface Language {
+  code: string;
+  name: string;
 }
 
 export interface Provider {
@@ -156,7 +162,9 @@ export const api = {
   getSettings: () => req<Settings>("GET", "/api/settings"),
   saveSettings: (patch: Partial<Settings>) => req<Settings>("PUT", "/api/settings", patch),
   testLLM: () => req<{ ok: boolean; reply?: string; error?: string }>("POST", "/api/settings/test"),
-  getTtsVoices: () => req<{ deepgram: string[] }>("GET", "/api/tts/voices"),
+  getTtsVoices: (language?: string) =>
+    req<{ deepgram: string[] }>("GET", `/api/tts/voices${language ? `?language=${encodeURIComponent(language)}` : ""}`),
+  getLanguages: () => req<Language[]>("GET", "/api/languages"),
   getProviders: () => req<Record<string, Provider>>("GET", "/api/providers"),
 
   listTasks: () => req<Task[]>("GET", "/api/tasks"),
