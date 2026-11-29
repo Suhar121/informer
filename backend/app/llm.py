@@ -60,6 +60,12 @@ async def _post(url: str, headers: dict, body: dict) -> dict:
         raise LLMError("Model provider sent an unreadable response.")
 
 
+def _non_empty(text: str) -> str:
+    if not text:
+        raise LLMError("The model returned an empty reply.")
+    return text
+
+
 class OpenAICompatClient:
     def __init__(self, base_url: str, api_key: str, model: str):
         self.base_url = base_url.rstrip("/")
@@ -71,9 +77,10 @@ class OpenAICompatClient:
         body = {"model": self.model, "messages": [{"role": "system", "content": system}, *messages]}
         data = await _post(f"{self.base_url}/chat/completions", headers, body)
         try:
-            return (data["choices"][0]["message"]["content"] or "").strip()
+            text = (data["choices"][0]["message"]["content"] or "").strip()
         except (KeyError, IndexError, TypeError):
             raise LLMError("Model provider sent an unexpected response.")
+        return _non_empty(text)
 
 
 class AnthropicClient:
@@ -84,12 +91,16 @@ class AnthropicClient:
 
     async def complete(self, system: str, messages: list[dict[str, str]]) -> str:
         headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
+        if messages and messages[0]["role"] != "user":
+            # Calls open with the agent speaking; keep the conversation user-first for the Messages API.
+            messages = [{"role": "user", "content": "(Conversation start)"}, *messages]
         body = {"model": self.model, "max_tokens": 1024, "system": system, "messages": messages}
         data = await _post(f"{self.base_url}/v1/messages", headers, body)
         try:
-            return "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text").strip()
+            text = "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text").strip()
         except (KeyError, TypeError):
             raise LLMError("Model provider sent an unexpected response.")
+        return _non_empty(text)
 
 
 def client_from_settings(s: Settings) -> LLMClient:

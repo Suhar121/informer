@@ -47,14 +47,24 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
   const ring = useCallback((call: Call) => {
     if (path.current === `/call/${call.id}`) return; // the call screen handles it
+    if (path.current.startsWith("/call/")) {
+      // Busy on another call: don't ring into the microphone. It will be missed and retried in 5 minutes.
+      showToast(`${call.task_title || "A call"} came in while you were on this call. It will ring again in 5 minutes.`);
+      return;
+    }
     incomingId.current = call.id;
     setIncoming(call);
     startRingtone();
     if (document.hidden) document.title = "📞 Incoming call";
-  }, []);
+  }, [showToast]);
 
   useEffect(() => {
-    refreshSettings();
+    // Tasks are scheduled in the saved timezone; adopt this device's zone until the user picks one.
+    api.getSettings().then((s) => {
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (s.timezone === "UTC" && tz && tz !== "UTC") return api.saveSettings({ timezone: tz });
+      return s;
+    }).then((s) => s && setSettings(s)).catch(() => {});
     // A call may already be ringing if the page was opened late.
     api.listCalls().then((calls) => {
       const c = calls.find((x) => x.status === "ringing" && Date.now() - Date.parse(x.created_at) < RING_MS);

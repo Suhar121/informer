@@ -25,6 +25,7 @@ def create_app(db_url: str = DEFAULT_DB, start_scheduler: bool = True, dist_dir:
     async def lifespan(app: FastAPI):
         if start_scheduler:
             scheduler.init(start=True)
+            scheduler.cleanup_stale_calls(db.utcnow())
             await scheduler.catch_up(db.utcnow())
             scheduler.reschedule_all()
         try:

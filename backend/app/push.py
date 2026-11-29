@@ -49,6 +49,7 @@ def send_ring_push(call_id: int, task_title: Optional[str]) -> None:
                     vapid_private_key=priv,
                     vapid_claims=dict(CLAIMS),
                     ttl=60,
+                    timeout=10,
                 )
             except WebPushException as e:
                 status = getattr(e.response, "status_code", None)

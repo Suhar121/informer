@@ -2,6 +2,7 @@ import re
 from datetime import date as date_cls
 from datetime import datetime
 from typing import Literal, Optional
+from zoneinfo import ZoneInfo
 
 from pydantic import field_validator, model_validator
 from sqlmodel import Field, SQLModel
@@ -39,6 +40,17 @@ class SettingsPatch(SQLModel):
     timezone: Optional[str] = None
     voice_name: Optional[str] = None
     voice_rate: Optional[float] = None
+
+    @field_validator("timezone")
+    @classmethod
+    def _tz(cls, v: Optional[str]) -> Optional[str]:
+        if v is None:
+            return v
+        try:
+            ZoneInfo(v)
+        except Exception:
+            raise ValueError(f"unknown timezone '{v}'")
+        return v
 
 
 class TaskIn(SQLModel):

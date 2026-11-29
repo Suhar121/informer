@@ -40,6 +40,7 @@ export default function CallScreen() {
   const [elapsed, setElapsed] = useState(0);
 
   const alive = useRef(true);
+  const inProgress = useRef(false); // answered and not yet hung up
   const mutedRef = useRef(false);
   const typingRef = useRef(!voice.canListen);
   const empties = useRef(0);
@@ -93,6 +94,7 @@ export default function CallScreen() {
       add({ role: "assistant", content: reply });
       await say(reply);
     } catch (e) {
+      if (!alive.current) return; // user already hung up
       if (e instanceof ApiError && e.status === 409) {
         showToast("The call has ended");
         return finish(false);
@@ -103,6 +105,7 @@ export default function CallScreen() {
   };
 
   const begin = (answered: Answered) => {
+    inProgress.current = true;
     setCall(answered.call);
     const opening = answered.opening ?? SORRY;
     add({ role: "assistant", content: opening });
@@ -110,6 +113,7 @@ export default function CallScreen() {
   };
 
   const finish = async (hangUp = true) => {
+    inProgress.current = false;
     alive.current = false;
     voice.stop();
     stopRingtone();
@@ -132,6 +136,7 @@ export default function CallScreen() {
       if (c.status === "ringing") {
         startRingtone();
       } else if (c.status === "active") {
+        inProgress.current = true;
         setLines(c.messages.map((m) => ({ role: m.role, content: m.content })));
         listenTurn();
       } else {
@@ -144,11 +149,24 @@ export default function CallScreen() {
   useEffect(() => {
     alive.current = true;
     const t = window.setTimeout(startup, 0);
+    // Closing the tab mid-call still hangs up.
+    const onHide = () => {
+      if (inProgress.current) navigator.sendBeacon(`/api/calls/${id}/hangup`);
+    };
+    window.addEventListener("pagehide", onHide);
     return () => {
       window.clearTimeout(t);
+      window.removeEventListener("pagehide", onHide);
       alive.current = false;
       voice.stop();
       stopRingtone();
+      // Navigating away in the app hangs up too. Deferred so StrictMode's fake unmount/remount doesn't.
+      window.setTimeout(() => {
+        if (!alive.current && inProgress.current) {
+          inProgress.current = false;
+          api.hangUp(id).catch(() => {});
+        }
+      }, 0);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -192,11 +210,13 @@ export default function CallScreen() {
     typingRef.current = next;
     if (next) {
       if (phase === "listening") voice.stop();
-      setPhase("typing");
-    } else {
+      if (phase === "listening" || phase === "idle") setPhase("typing");
+      // while speaking/thinking, the flag alone makes the next turn a typed one
+    } else if (phase === "typing" || phase === "idle") {
       empties.current = 0;
       listenTurn();
     }
+    // while speaking/thinking, say() starts listening when the agent finishes
   };
 
   const submitTyped = (e: React.FormEvent) => {
