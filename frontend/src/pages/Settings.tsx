@@ -116,7 +116,7 @@ export default function Settings() {
     <div className="page">
       <div className="page-head">
         <h1>Settings</h1>
-        <button className="btn primary" onClick={save}>Save</button>
+        <button className="btn primary sm" onClick={save}>Save</button>
       </div>
       {error && <p className="error">{error}</p>}
       {saved && <p className="ok">{saved}</p>}
@@ -140,13 +140,13 @@ export default function Settings() {
           </datalist>
         </label>
         <label className="field">
-          <span>API key {s.provider === "ollama" && <em className="muted">(not needed for Ollama)</em>}</span>
+          <span>API key {s.provider === "ollama" && <span className="hint">· not needed for Ollama</span>}</span>
           <input type="password" autoComplete="off" value={s.api_key} placeholder="Paste your key"
             onFocus={(e) => e.target.value.startsWith("••••") && set("api_key", "")}
             onChange={(e) => set("api_key", e.target.value)} />
         </label>
         <label className="field">
-          <span>Base URL <em className="muted">(optional override)</em></span>
+          <span>Base URL <span className="hint">· optional</span></span>
           <input type="text" value={s.base_url} placeholder={preset?.base_url || "https://…/v1"}
             onChange={(e) => set("base_url", e.target.value)} />
         </label>

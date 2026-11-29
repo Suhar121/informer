@@ -41,6 +41,7 @@ export interface TaskIn {
 
 export interface Task extends TaskIn {
   id: number;
+  next_run_at: string | null; // ISO, null when disabled or a one-time task that already rang
   last_fired_at: string | null;
   created_at: string;
 }

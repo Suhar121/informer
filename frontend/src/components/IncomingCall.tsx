@@ -9,11 +9,11 @@ export function RingingView({ name, subtitle, onAccept, onDecline, busy }: {
   return (
     <div className="call-screen" role="dialog" aria-label={`Incoming call from ${name}`}>
       <p className="call-sub">Incoming call</p>
-      <div className="avatar pulse">{name.charAt(0).toUpperCase()}</div>
+      <div className="avatar ringing">{name.charAt(0).toUpperCase()}</div>
       <div className="caller">{name}</div>
       <p className="call-sub">{subtitle}</p>
       <div style={{ flex: 1 }} />
-      <div className="call-actions">
+      <div className="call-actions ringing-actions">
         <div className="round">
           <button className="decline" aria-label="Decline" onClick={onDecline} disabled={busy}><IconPhone /></button>
           Decline

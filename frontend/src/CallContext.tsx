@@ -55,7 +55,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     incomingId.current = call.id;
     setIncoming(call);
     startRingtone();
-    if (document.hidden) document.title = "📞 Incoming call";
+    if (document.hidden) document.title = "Incoming call · Agent Call";
   }, [showToast]);
 
   useEffect(() => {

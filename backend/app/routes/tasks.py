@@ -35,7 +35,13 @@ def _check_not_past(data: TaskIn, session: Session) -> None:
 
 @router.get("")
 def list_tasks(session: Session = Depends(get_session)):
-    return session.exec(select(Task).order_by(Task.time)).all()
+    tz = user_tz(session).key
+    now = datetime.now(user_tz(session))
+    out = []
+    for t in session.exec(select(Task).order_by(Task.time)).all():
+        nxt = scheduler.next_due_after(t, tz, now) if t.enabled else None
+        out.append({**t.model_dump(), "next_run_at": nxt.isoformat() if nxt else None})
+    return out
 
 
 @router.post("", status_code=201)

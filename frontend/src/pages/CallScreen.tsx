@@ -16,9 +16,65 @@ const PHASE_TEXT: Record<Phase, string> = {
   speaking: "Speaking…",
   listening: "Listening…",
   thinking: "Thinking…",
-  idle: "Tap the mic to talk",
+  idle: "Tap Talk when you're ready",
   typing: "Type your reply",
 };
+
+/** Live microphone level (0..1) while `active`, from a Web Audio analyser. Used only to show that you're being heard. */
+function useMicLevel(active: boolean): number {
+  const [level, setLevel] = useState(0);
+  const stream = useRef<MediaStream | null>(null);
+  useEffect(() => {
+    if (!active) {
+      setLevel(0);
+      return;
+    }
+    let raf = 0;
+    let ctx: AudioContext | null = null;
+    let cancelled = false;
+    (async () => {
+      try {
+        stream.current ??= await navigator.mediaDevices.getUserMedia({ audio: true });
+        if (cancelled) return;
+        ctx = new AudioContext();
+        const an = ctx.createAnalyser();
+        an.fftSize = 512;
+        ctx.createMediaStreamSource(stream.current).connect(an);
+        const buf = new Uint8Array(an.fftSize);
+        let last = 0;
+        const tick = (t: number) => {
+          an.getByteTimeDomainData(buf);
+          let sum = 0;
+          for (const v of buf) sum += ((v - 128) / 128) ** 2;
+          if (t - last > 60) {
+            last = t;
+            setLevel(Math.min(1, Math.sqrt(sum / buf.length) * 4));
+          }
+          raf = requestAnimationFrame(tick);
+        };
+        raf = requestAnimationFrame(tick);
+      } catch {
+        /* mic unavailable: no meter */
+      }
+    })();
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(raf);
+      ctx?.close();
+    };
+  }, [active]);
+  useEffect(() => () => stream.current?.getTracks().forEach((t) => t.stop()), []);
+  return level;
+}
+
+function Meter({ level }: { level: number }) {
+  const shape = [0.5, 0.8, 1, 0.8, 0.5];
+  return (
+    <span className="meter" aria-hidden="true">
+      {shape.map((k, i) => <i key={i} style={{ height: `${4 + Math.round(level * k * 12)}px` }} />)}
+    </span>
+  );
+}
 
 function formatTime(sec: number) {
   return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
@@ -263,6 +319,7 @@ export default function CallScreen() {
 
   // ---------- render ----------
   const name = settings?.agent_name || "Agent";
+  const micLevel = useMicLevel(phase === "listening");
 
   if (call?.status === "ringing") {
     const accept = async () => {
@@ -284,12 +341,15 @@ export default function CallScreen() {
 
   return (
     <div className="call-screen">
-      <div className={`avatar ${phase === "speaking" ? "speaking" : phase === "listening" ? "listening" : ""}`} style={{ width: 88, height: 88, fontSize: 34, marginTop: 4 }}>
+      <div className={`avatar ${phase === "speaking" ? "speaking" : ""}`} style={{ width: 80, height: 80, borderRadius: 40, fontSize: 30 }}>
         {name.charAt(0).toUpperCase()}
       </div>
-      <div className="caller" style={{ fontSize: 22, marginTop: 12 }}>{name}</div>
-      <p className="call-sub">{call?.task_title ? `${call.task_title} · ` : ""}{formatTime(elapsed)}</p>
-      <div className="call-state" aria-live="polite">{PHASE_TEXT[phase]}</div>
+      <div className="caller" style={{ fontSize: 22, margin: "16px 0 4px" }}>{name}</div>
+      <p className="call-sub">{call?.task_title ? `${call.task_title} · ` : ""}<span className="clock">{formatTime(elapsed)}</span></p>
+      <div className="call-state" aria-live="polite">
+        {phase === "listening" ? <Meter level={micLevel} /> : phase === "speaking" ? <span className="dot" aria-hidden="true" /> : null}
+        {PHASE_TEXT[phase]}
+      </div>
       {banner && <div className="banner">{banner}</div>}
 
       <div className="transcript">
@@ -305,7 +365,7 @@ export default function CallScreen() {
         </form>
       )}
 
-      <div className="call-actions" style={{ gap: 28 }}>
+      <div className="call-actions">
         <div className="round">
           <button className={`neutral ${muted ? "on" : ""}`} aria-label={muted ? "Unmute" : "Mute"}
             onClick={phase === "idle" && !muted ? tapToTalk : toggleMute}>

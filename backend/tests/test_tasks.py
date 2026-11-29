@@ -24,6 +24,17 @@ def test_invalid_schedules(client, patch):
     assert r.status_code == 422, r.text
 
 
+def test_list_includes_next_run(client):
+    from datetime import datetime
+
+    client.post("/api/tasks", json=DAILY)
+    client.post("/api/tasks", json={**DAILY, "title": "Off", "enabled": False})
+    tasks = {t["title"]: t for t in client.get("/api/tasks").json()}
+    nxt = datetime.fromisoformat(tasks["Gym"]["next_run_at"])
+    assert nxt.tzinfo is not None and nxt.strftime("%H:%M") == "18:00"  # settings timezone is UTC
+    assert tasks["Off"]["next_run_at"] is None
+
+
 def test_update_and_delete(client):
     tid = client.post("/api/tasks", json=DAILY).json()["id"]
     r = client.put(f"/api/tasks/{tid}", json={**DAILY, "title": "Run"})

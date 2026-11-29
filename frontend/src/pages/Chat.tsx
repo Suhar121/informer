@@ -65,21 +65,26 @@ export default function Chat() {
     <div className="page" style={{ paddingBottom: 150 }}>
       <div className="page-head">
         <h1>{settings?.agent_name || "Chat"}</h1>
-        <button className="btn primary row" style={{ gap: 6 }} onClick={call} disabled={calling}>
-          <IconPhone className="" /> {calling ? "Calling…" : "Call"}
+        <button className="btn sm" onClick={call} disabled={calling}>
+          <IconPhone size={16} />{calling ? "Calling…" : "Call"}
         </button>
       </div>
-      {msgs.length === 0 && !error && <div className="empty">Say hi, or tap Call to talk by voice.</div>}
+      {msgs.length === 0 && !error && (
+        <div className="empty">
+          <p>Type to {settings?.agent_name || "your agent"}</p>
+          <p className="small">or tap Call to talk out loud</p>
+        </div>
+      )}
       <div className="chat">
         {msgs.map((m, i) => <div key={i} className={`bubble ${m.role}`}>{m.content}</div>)}
-        {busy && <div className="bubble assistant muted">…</div>}
+        {busy && <div className="bubble assistant typing">{settings?.agent_name || "Agent"} is thinking…</div>}
         <div ref={bottom} />
       </div>
       {error && <p className="error" style={{ marginTop: 12 }}>{error}</p>}
       <div className="composer">
         <form onSubmit={send}>
           <input type="text" value={text} onChange={(e) => setText(e.target.value)} placeholder="Message" />
-          <button className="btn primary icon" aria-label="Send" disabled={busy}><IconSend /></button>
+          <button className="btn primary icon" aria-label="Send" disabled={busy || !text.trim()}><IconSend /></button>
         </form>
       </div>
     </div>

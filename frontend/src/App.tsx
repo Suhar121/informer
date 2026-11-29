@@ -33,9 +33,9 @@ function Shell() {
       {!onCall && (
         <nav className="nav">
           <div className="nav-inner">
-            <NavLink to="/" end><IconTasks />Tasks</NavLink>
+            <NavLink to="/" end><IconTasks />Schedule</NavLink>
             <NavLink to="/chat"><IconChat />Chat</NavLink>
-            <NavLink to="/calls"><IconHistory />Calls</NavLink>
+            <NavLink to="/calls"><IconHistory />Recents</NavLink>
             <NavLink to="/settings"><IconSettings />Settings</NavLink>
           </div>
         </nav>
