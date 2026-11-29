@@ -7,3 +7,4 @@ backend/vapid_private.pem
 backend/vapid_public.txt
 .superpowers/
 .pytest_cache/
+.claude/
