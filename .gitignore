@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.db
+node_modules/
+frontend/dist/
+backend/vapid_private.pem
+backend/vapid_public.txt
+.superpowers/
+.pytest_cache/
