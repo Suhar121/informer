@@ -20,6 +20,9 @@ The first run installs everything and builds the app, then opens http://localhos
 
 1. Open **Settings**, pick a provider, a model and paste your API key (Ollama needs no
    key). Press **Test connection**.
+   - **NVIDIA:** pick *NVIDIA NIM*, paste your `nvapi-…` key, model e.g. `meta/llama-3.3-70b-instruct`.
+   - **Better voice (optional):** under *Voice*, choose **Deepgram**, paste your Deepgram key, pick a
+     voice and press **Preview voice**. If Deepgram fails mid-call the agent falls back to the browser voice.
 2. Click **Enable calls** on the banner and allow notifications and the microphone.
 3. On **Tasks**, add a task a couple of minutes ahead, and wait for the call.
 

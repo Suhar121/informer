@@ -1,19 +1,24 @@
 import { useEffect, useState } from "react";
 import { api, errorText, type Provider, type Settings as S } from "../api";
 import { registerPush } from "../components/EnableCalls";
+import { useCalls } from "../CallContext";
+import { browserVoice } from "../voice";
 
 export default function Settings() {
   const [s, setS] = useState<S | null>(null);
   const [providers, setProviders] = useState<Record<string, Provider>>({});
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [dgVoices, setDgVoices] = useState<string[]>([]);
   const [saved, setSaved] = useState("");
   const [error, setError] = useState("");
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [testing, setTesting] = useState(false);
+  const { refreshSettings } = useCalls();
 
   useEffect(() => {
     api.getSettings().then(setS).catch((e) => setError(errorText(e)));
     api.getProviders().then(setProviders).catch(() => {});
+    api.getTtsVoices().then((v) => setDgVoices(v.deepgram)).catch(() => {});
     const load = () => setVoices(window.speechSynthesis?.getVoices() ?? []);
     load();
     window.speechSynthesis?.addEventListener?.("voiceschanged", load);
@@ -33,6 +38,7 @@ export default function Settings() {
     try {
       const next = await api.saveSettings(s);
       setS(next);
+      refreshSettings(); // so calls pick up the new voice/engine right away
       setSaved("Saved");
       return true;
     } catch (e) {
@@ -55,13 +61,11 @@ export default function Settings() {
     setTesting(false);
   };
 
-  const preview = () => {
-    const u = new SpeechSynthesisUtterance(`Hi${s.user_name ? " " + s.user_name : ""}, this is ${s.agent_name}.`);
-    const v = voices.find((x) => x.name === s.voice_name);
-    if (v) u.voice = v;
-    u.rate = s.voice_rate;
-    speechSynthesis.cancel();
-    speechSynthesis.speak(u);
+  const preview = async () => {
+    if (s.voice_engine === "deepgram" && !(await save())) return; // the backend needs the saved key/voice
+    browserVoice.speak(`Hi${s.user_name ? " " + s.user_name : ""}, this is ${s.agent_name}.`, {
+      voiceName: s.voice_name || undefined, rate: s.voice_rate, engine: s.voice_engine,
+    });
   };
 
   return (
@@ -129,12 +133,37 @@ export default function Settings() {
       <h2>Voice</h2>
       <div className="card">
         <label className="field">
-          <span>Voice</span>
-          <select value={s.voice_name} onChange={(e) => set("voice_name", e.target.value)}>
-            <option value="">Browser default</option>
-            {voices.map((v) => <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>)}
-          </select>
+          <span>Voice engine</span>
+          <div className="chips">
+            <button type="button" className={`chip ${s.voice_engine === "browser" ? "on" : ""}`} onClick={() => set("voice_engine", "browser")}>Browser (free)</button>
+            <button type="button" className={`chip ${s.voice_engine === "deepgram" ? "on" : ""}`} onClick={() => set("voice_engine", "deepgram")}>Deepgram</button>
+          </div>
         </label>
+        {s.voice_engine === "deepgram" ? (
+          <>
+            <label className="field">
+              <span>Deepgram API key</span>
+              <input type="password" autoComplete="off" value={s.deepgram_api_key} placeholder="Paste your Deepgram key"
+                onFocus={(e) => e.target.value.startsWith("••••") && set("deepgram_api_key", "")}
+                onChange={(e) => set("deepgram_api_key", e.target.value)} />
+            </label>
+            <label className="field">
+              <span>Deepgram voice</span>
+              <select value={s.deepgram_voice} onChange={(e) => set("deepgram_voice", e.target.value)}>
+                {dgVoices.map((v) => <option key={v} value={v}>{v.replace(/^aura-2-|-en$/g, "").replace(/^./, (c) => c.toUpperCase())}</option>)}
+              </select>
+            </label>
+            <p className="muted small" style={{ marginTop: -6 }}>If Deepgram can't be reached, the agent falls back to the browser voice.</p>
+          </>
+        ) : (
+          <label className="field">
+            <span>Voice</span>
+            <select value={s.voice_name} onChange={(e) => set("voice_name", e.target.value)}>
+              <option value="">Browser default</option>
+              {voices.map((v) => <option key={v.name} value={v.name}>{v.name} ({v.lang})</option>)}
+            </select>
+          </label>
+        )}
         <label className="field">
           <span>Speed: {s.voice_rate.toFixed(2)}×</span>
           <input type="range" min={0.7} max={1.5} step={0.05} value={s.voice_rate}

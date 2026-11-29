@@ -55,7 +55,7 @@ export default function CallScreen() {
     if (!alive.current) return;
     setPhase("speaking");
     const s = settingsRef.current;
-    await voice.speak(text, { voiceName: s?.voice_name || undefined, rate: s?.voice_rate ?? 1 });
+    await voice.speak(text, { voiceName: s?.voice_name || undefined, rate: s?.voice_rate ?? 1, engine: s?.voice_engine });
     if (alive.current) listenTurn();
   };
 

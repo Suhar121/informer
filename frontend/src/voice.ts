@@ -6,14 +6,48 @@ export interface VoiceEngine {
   canSpeak: boolean;
   /** Resolves with the final transcript ("" on silence). Rejects with Error("mic-denied"). */
   listen(onInterim: (text: string) => void): Promise<string>;
-  speak(text: string, opts?: { voiceName?: string; rate?: number }): Promise<void>;
+  speak(text: string, opts?: SpeakOpts): Promise<void>;
   stop(): void;
+}
+
+export interface SpeakOpts {
+  voiceName?: string;
+  rate?: number;
+  /** "deepgram" fetches audio from the backend (key stays server-side); falls back to the browser voice on failure. */
+  engine?: "browser" | "deepgram";
 }
 
 const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
 
 let recognition: any = null;
 let speakToken = 0;
+let audioEl: HTMLAudioElement | null = null;
+
+/** Plays Deepgram audio for `text`. Resolves when playback ends; rejects if Deepgram fails. */
+async function speakDeepgram(text: string, rate: number, token: number): Promise<void> {
+  const res = await fetch("/api/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `TTS failed (${res.status})`);
+  const url = URL.createObjectURL(await res.blob());
+  if (token !== speakToken) return URL.revokeObjectURL(url);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const a = new Audio(url);
+      audioEl = a;
+      a.playbackRate = rate;
+      a.onended = () => resolve();
+      a.onpause = () => resolve(); // stop() pauses
+      a.onerror = () => reject(new Error("audio playback failed"));
+      a.play().catch(reject);
+    });
+  } finally {
+    audioEl = null;
+    URL.revokeObjectURL(url);
+  }
+}
 
 function chunks(text: string): string[] {
   // Chrome cuts off long utterances, so speak sentence by sentence.
@@ -80,8 +114,18 @@ export const browserVoice: VoiceEngine = {
   },
 
   async speak(text, opts = {}) {
-    if (!("speechSynthesis" in window) || !text.trim()) return;
+    if (!text.trim()) return;
     const token = ++speakToken;
+    audioEl?.pause();
+    if (opts.engine === "deepgram") {
+      try {
+        return await speakDeepgram(text, opts.rate ?? 1, token);
+      } catch (e) {
+        console.warn("Deepgram voice failed, using the browser voice:", e);
+        if (token !== speakToken) return;
+      }
+    }
+    if (!("speechSynthesis" in window)) return;
     speechSynthesis.cancel();
     const voice = speechSynthesis.getVoices().find((v) => v.name === opts.voiceName);
     for (const part of chunks(text)) {
@@ -98,6 +142,7 @@ export const browserVoice: VoiceEngine = {
       /* not running */
     }
     recognition = null;
+    audioEl?.pause();
     if ("speechSynthesis" in window) speechSynthesis.cancel();
   },
 };

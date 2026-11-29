@@ -27,9 +27,15 @@ class Settings(SQLModel, table=True):
     timezone: str = "UTC"
     voice_name: str = ""
     voice_rate: float = 1.0
+    voice_engine: str = "browser"  # browser | deepgram
+    deepgram_api_key: str = ""
+    deepgram_voice: str = "aura-2-thalia-en"
 
 
 class SettingsPatch(SQLModel):
+    voice_engine: Optional[Literal["browser", "deepgram"]] = None
+    deepgram_api_key: Optional[str] = None
+    deepgram_voice: Optional[str] = None
     provider: Optional[str] = None
     base_url: Optional[str] = None
     model: Optional[str] = None

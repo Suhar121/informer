@@ -12,6 +12,9 @@ export interface Settings {
   timezone: string;
   voice_name: string;
   voice_rate: number;
+  voice_engine: "browser" | "deepgram";
+  deepgram_api_key: string; // masked on read
+  deepgram_voice: string;
 }
 
 export interface Provider {
@@ -102,6 +105,7 @@ export const api = {
   getSettings: () => req<Settings>("GET", "/api/settings"),
   saveSettings: (patch: Partial<Settings>) => req<Settings>("PUT", "/api/settings", patch),
   testLLM: () => req<{ ok: boolean; reply?: string; error?: string }>("POST", "/api/settings/test"),
+  getTtsVoices: () => req<{ deepgram: string[] }>("GET", "/api/tts/voices"),
   getProviders: () => req<Record<string, Provider>>("GET", "/api/providers"),
 
   listTasks: () => req<Task[]>("GET", "/api/tasks"),
