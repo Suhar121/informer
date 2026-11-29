@@ -1,7 +1,8 @@
 """Provider-agnostic LLM access. Every provider except Anthropic speaks the
 OpenAI chat-completions dialect, so two clients cover them all."""
 
-from typing import Protocol
+import json
+from typing import AsyncIterator, Protocol
 
 import httpx
 
@@ -36,6 +37,8 @@ class LLMError(Exception):
 class LLMClient(Protocol):
     async def complete(self, system: str, messages: list[dict[str, str]]) -> str: ...
 
+    def stream(self, system: str, messages: list[dict[str, str]]) -> AsyncIterator[str]: ...
+
 
 def _error_detail(resp: httpx.Response) -> str:
     try:
@@ -63,6 +66,23 @@ async def _post(url: str, headers: dict, body: dict) -> dict:
         raise LLMError("Model provider sent an unreadable response.")
 
 
+async def _sse_data(url: str, headers: dict, body: dict) -> AsyncIterator[str]:
+    """POST and yield each server-sent-event `data:` payload."""
+    try:
+        async with httpx.AsyncClient(timeout=TIMEOUT) as http:
+            async with http.stream("POST", url, headers=headers, json=body) as resp:
+                if resp.status_code >= 400:
+                    await resp.aread()
+                    raise LLMError(_error_detail(resp))
+                async for line in resp.aiter_lines():
+                    if line.startswith("data:"):
+                        yield line[5:].strip()
+    except httpx.TimeoutException:
+        raise LLMError("The model took too long to answer.")
+    except httpx.HTTPError as e:
+        raise LLMError(f"Couldn't reach the model provider ({e.__class__.__name__}).")
+
+
 def _non_empty(text: str) -> str:
     if not text:
         raise LLMError("The model returned an empty reply.")
@@ -85,6 +105,24 @@ class OpenAICompatClient:
             raise LLMError("Model provider sent an unexpected response.")
         return _non_empty(text)
 
+    async def stream(self, system: str, messages: list[dict[str, str]]) -> AsyncIterator[str]:
+        headers = {"Authorization": f"Bearer {self.api_key}"} if self.api_key else {}
+        body = {"model": self.model, "stream": True,
+                "messages": [{"role": "system", "content": system}, *messages]}
+        got = False
+        async for data in _sse_data(f"{self.base_url}/chat/completions", headers, body):
+            if data == "[DONE]":
+                break
+            try:
+                piece = json.loads(data)["choices"][0]["delta"].get("content") or ""
+            except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+                continue
+            if piece:
+                got = True
+                yield piece
+        if not got:
+            raise LLMError("The model returned an empty reply.")
+
 
 class AnthropicClient:
     def __init__(self, api_key: str, model: str, base_url: str = "https://api.anthropic.com"):
@@ -92,12 +130,35 @@ class AnthropicClient:
         self.api_key = api_key
         self.model = model
 
-    async def complete(self, system: str, messages: list[dict[str, str]]) -> str:
-        headers = {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
+    def _body(self, system: str, messages: list[dict[str, str]]) -> dict:
         if messages and messages[0]["role"] != "user":
             # Calls open with the agent speaking; keep the conversation user-first for the Messages API.
             messages = [{"role": "user", "content": "(Conversation start)"}, *messages]
-        body = {"model": self.model, "max_tokens": 1024, "system": system, "messages": messages}
+        return {"model": self.model, "max_tokens": 1024, "system": system, "messages": messages}
+
+    def _headers(self) -> dict:
+        return {"x-api-key": self.api_key, "anthropic-version": "2023-06-01"}
+
+    async def stream(self, system: str, messages: list[dict[str, str]]) -> AsyncIterator[str]:
+        got = False
+        async for data in _sse_data(f"{self.base_url}/v1/messages", self._headers(), {**self._body(system, messages), "stream": True}):
+            try:
+                ev = json.loads(data)
+            except ValueError:
+                continue
+            if ev.get("type") == "error":
+                raise LLMError(f"Model provider error: {ev.get('error', {}).get('message', 'unknown')}")
+            if ev.get("type") == "content_block_delta" and ev.get("delta", {}).get("type") == "text_delta":
+                piece = ev["delta"].get("text", "")
+                if piece:
+                    got = True
+                    yield piece
+        if not got:
+            raise LLMError("The model returned an empty reply.")
+
+    async def complete(self, system: str, messages: list[dict[str, str]]) -> str:
+        headers = self._headers()
+        body = self._body(system, messages)
         data = await _post(f"{self.base_url}/v1/messages", headers, body)
         try:
             text = "".join(b.get("text", "") for b in data["content"] if b.get("type") == "text").strip()

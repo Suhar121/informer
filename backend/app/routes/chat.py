@@ -1,11 +1,12 @@
-from typing import Optional
+import json
+from typing import AsyncIterator, Optional
 
 from fastapi import APIRouter, Depends
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlmodel import Session, col, select
 
-from ..agent import agent_reply
+from ..agent import agent_reply, stream_reply
 from ..db import get_session
 from ..llm import LLMClient, LLMError
 from ..models import Message
@@ -33,6 +34,20 @@ def list_chat(session: Session = Depends(get_session)):
         .order_by(col(Message.created_at).desc(), col(Message.id).desc()).limit(100)
     ).all()
     return list(reversed(rows))
+
+
+def ndjson(events: AsyncIterator[dict]) -> StreamingResponse:
+    async def body():
+        async for ev in events:
+            yield json.dumps(ev) + "\n"
+
+    return StreamingResponse(body(), media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@router.post("/chat/stream")
+async def stream_chat(body: TextIn, client: Optional[LLMClient] = Depends(get_llm_client)):
+    return ndjson(stream_reply(body.text, None, client=client))
 
 
 @router.post("/chat")

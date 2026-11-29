@@ -1,13 +1,14 @@
 """The agent: its system prompt, its memory, and how it answers."""
 
 from datetime import datetime, timezone
-from typing import Optional
+from typing import AsyncIterator, Optional
 from zoneinfo import ZoneInfo
 
 from sqlmodel import Session, col, select
 
+from . import db
 from .db import utcnow
-from .llm import LLMClient, client_from_settings
+from .llm import LLMClient, LLMError, client_from_settings
 from .models import Call, Message, Settings, Task
 from .settings_repo import get_settings
 
@@ -78,6 +79,57 @@ async def agent_reply(session: Session, user_text: str, call_id: Optional[int], 
     reply = await client.complete(system, history_for(session, call_id))
     _store(session, call_id, "assistant", reply)
     return reply
+
+
+async def _stream_and_store(client: LLMClient, system: str, msgs: list[dict], call_id: Optional[int]) -> AsyncIterator[dict]:
+    parts: list[str] = []
+    try:
+        async for piece in client.stream(system, msgs):
+            parts.append(piece)
+            yield {"delta": piece}
+    except LLMError as e:
+        partial = "".join(parts).strip()
+        if partial:  # keep what the user already heard
+            with db.session_scope() as s:
+                _store(s, call_id, "assistant", partial)
+        yield {"error": str(e)}
+        return
+    text = "".join(parts).strip()
+    with db.session_scope() as s:
+        _store(s, call_id, "assistant", text)
+    yield {"done": True, "text": text}
+
+
+async def stream_reply(user_text: str, call_id: Optional[int], client: Optional[LLMClient] = None) -> AsyncIterator[dict]:
+    """Streaming agent_reply: yields {"delta"}… then {"done", "text"} or {"error"}. Uses its own DB session."""
+    try:
+        with db.session_scope() as s:
+            settings = get_settings(s)
+            _store(s, call_id, "user", user_text)
+            client = client or client_from_settings(settings)
+            system = build_system_prompt(settings, utcnow(), _task_for_call(s, call_id))
+            msgs = history_for(s, call_id)
+    except LLMError as e:
+        yield {"error": str(e)}
+        return
+    async for ev in _stream_and_store(client, system, msgs, call_id):
+        yield ev
+
+
+async def stream_opening(call_id: int, client: Optional[LLMClient] = None) -> AsyncIterator[dict]:
+    try:
+        with db.session_scope() as s:
+            settings = get_settings(s)
+            client = client or client_from_settings(settings)
+            task = _task_for_call(s, call_id)
+            system = build_system_prompt(settings, utcnow(), task)
+            nudge = NUDGE_TASK if task is not None else NUDGE_USER
+            msgs = history_for(s, call_id) + [{"role": "user", "content": nudge}]
+    except LLMError as e:
+        yield {"error": str(e)}
+        return
+    async for ev in _stream_and_store(client, system, msgs, call_id):
+        yield ev
 
 
 async def agent_opening(session: Session, call: Call, client: Optional[LLMClient] = None) -> str:
