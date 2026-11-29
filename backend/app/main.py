@@ -4,7 +4,9 @@ from pathlib import Path
 from fastapi import FastAPI
 
 from . import db
+from .routes import calls as calls_routes
 from .routes import chat as chat_routes
+from .routes import ws as ws_routes
 from .routes import settings as settings_routes
 from .routes import tasks as tasks_routes
 
@@ -23,4 +25,6 @@ def create_app(db_url: str = DEFAULT_DB, start_scheduler: bool = True) -> FastAP
     app.include_router(settings_routes.router)
     app.include_router(tasks_routes.router)
     app.include_router(chat_routes.router)
+    app.include_router(calls_routes.router)
+    app.include_router(ws_routes.router)
     return app
