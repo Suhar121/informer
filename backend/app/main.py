@@ -3,7 +3,7 @@ from pathlib import Path
 
 from fastapi import FastAPI
 
-from . import db
+from . import db, scheduler
 from .routes import calls as calls_routes
 from .routes import chat as chat_routes
 from .routes import ws as ws_routes
@@ -19,7 +19,15 @@ def create_app(db_url: str = DEFAULT_DB, start_scheduler: bool = True) -> FastAP
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        yield
+        if start_scheduler:
+            scheduler.init(start=True)
+            await scheduler.catch_up(db.utcnow())
+            scheduler.reschedule_all()
+        try:
+            yield
+        finally:
+            if start_scheduler:
+                scheduler.shutdown()
 
     app = FastAPI(title="Agent Call", lifespan=lifespan)
     app.include_router(settings_routes.router)
