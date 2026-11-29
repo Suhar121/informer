@@ -1,14 +1,5 @@
-// Voice layer. Only this file knows which speech engine is used, so a premium
-// engine (Whisper, ElevenLabs, …) can replace `browserVoice` later.
-
-export interface VoiceEngine {
-  canListen: boolean;
-  canSpeak: boolean;
-  /** Resolves with the final transcript ("" on silence). Rejects with Error("mic-denied"). */
-  listen(onInterim: (text: string) => void): Promise<string>;
-  speak(text: string, opts?: SpeakOpts): Promise<void>;
-  stop(): void;
-}
+// Voice layer. Only this file knows which speech engines are used, so engines can be
+// swapped without touching the call screen.
 
 export interface SpeakOpts {
   voiceName?: string;
@@ -17,51 +8,42 @@ export interface SpeakOpts {
   engine?: "browser" | "deepgram";
 }
 
+/** Speaks a reply while it is still streaming in: each finished sentence is spoken right away. */
+export interface Speaker {
+  push(delta: string): void;
+  /** No more text is coming; resolves when everything has been spoken (or the speaker was cancelled). */
+  end(): Promise<void>;
+  cancel(): void;
+}
+
+export interface VoiceEngine {
+  canListen: boolean;
+  canSpeak: boolean;
+  /** Resolves with the final transcript ("" on silence). Rejects with Error("mic-denied"). */
+  listen(onInterim: (text: string) => void): Promise<string>;
+  speak(text: string, opts?: SpeakOpts): Promise<void>;
+  createSpeaker(opts?: SpeakOpts): Speaker;
+  stop(): void;
+}
+
 const SR: any = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+const hasSynth = "speechSynthesis" in window;
 
 let recognition: any = null;
-let speakToken = 0;
+let speakToken = 0; // bumping it cancels every speaker in flight
 let audioEl: HTMLAudioElement | null = null;
+const wakers = new Set<() => void>(); // lets stop() release speakers waiting for text
 
-/** Plays Deepgram audio for `text`. Resolves when playback ends; rejects if Deepgram fails. */
-async function speakDeepgram(text: string, rate: number, token: number): Promise<void> {
-  const res = await fetch("/api/tts", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
-  });
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `TTS failed (${res.status})`);
-  const url = URL.createObjectURL(await res.blob());
-  if (token !== speakToken) return URL.revokeObjectURL(url);
-  try {
-    await new Promise<void>((resolve, reject) => {
-      const a = new Audio(url);
-      audioEl = a;
-      a.playbackRate = rate;
-      a.onended = () => resolve();
-      a.onpause = () => resolve(); // stop() pauses
-      a.onerror = () => reject(new Error("audio playback failed"));
-      a.play().catch(reject);
-    });
-  } finally {
-    audioEl = null;
-    URL.revokeObjectURL(url);
-  }
-}
-
-function chunks(text: string): string[] {
-  // Chrome cuts off long utterances, so speak sentence by sentence.
-  const parts = text.replace(/\s+/g, " ").match(/[^.!?]+[.!?]*\s*/g) ?? [text];
-  return parts.map((p) => p.trim()).filter(Boolean);
-}
+// A sentence ends at . ! ? … (plus closing quotes/brackets) followed by whitespace, or at a newline.
+const SENTENCE = /^([\s\S]*?[.!?…]+["'”’)\]]*)\s+/;
+const LINE = /^([^\n]*)\n+/;
 
 function speakOne(text: string, voice: SpeechSynthesisVoice | undefined, rate: number): Promise<void> {
   return new Promise((resolve) => {
     const u = new SpeechSynthesisUtterance(text);
     if (voice) u.voice = voice;
     u.rate = rate;
-    // Safety net: Chrome sometimes never fires onend.
-    const guard = window.setTimeout(resolve, 4000 + text.length * 90);
+    const guard = window.setTimeout(resolve, 4000 + text.length * 90); // Chrome sometimes never fires onend
     const done = () => {
       window.clearTimeout(guard);
       resolve();
@@ -72,9 +54,123 @@ function speakOne(text: string, voice: SpeechSynthesisVoice | undefined, rate: n
   });
 }
 
+async function fetchDeepgram(text: string): Promise<string> {
+  const res = await fetch("/api/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text }),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? `TTS failed (${res.status})`);
+  return URL.createObjectURL(await res.blob());
+}
+
+function playUrl(url: string, rate: number): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const a = new Audio(url);
+    audioEl = a;
+    a.playbackRate = rate;
+    a.onended = () => resolve();
+    a.onpause = () => resolve(); // stop() pauses
+    a.onerror = () => reject(new Error("audio playback failed"));
+    a.play().catch(reject);
+  }).finally(() => {
+    audioEl = null;
+    URL.revokeObjectURL(url);
+  });
+}
+
+function silenceAll() {
+  audioEl?.pause();
+  if (hasSynth) speechSynthesis.cancel();
+}
+
+function createSpeaker(opts: SpeakOpts = {}): Speaker {
+  const token = ++speakToken;
+  silenceAll();
+  wakers.forEach((w) => w()); // release a previous speaker so its end() resolves
+  const rate = opts.rate ?? 1;
+  const live = () => token === speakToken;
+  const queue: { text: string; audio?: Promise<string | null> }[] = [];
+  let buf = "";
+  let ended = false;
+  let wake: (() => void) | null = null;
+
+  const enqueue = (raw: string) => {
+    const text = raw.trim();
+    if (!text) return;
+    // Deepgram: start fetching now so the next sentence is ready when the current one finishes.
+    const audio = opts.engine === "deepgram"
+      ? fetchDeepgram(text).catch((e) => {
+          console.warn("Deepgram voice failed, using the browser voice:", e);
+          return null;
+        })
+      : undefined;
+    queue.push({ text, audio });
+    wake?.();
+  };
+
+  const loop = (async () => {
+    const voice = hasSynth ? speechSynthesis.getVoices().find((v) => v.name === opts.voiceName) : undefined;
+    while (live()) {
+      const item = queue.shift();
+      if (!item) {
+        if (ended) break;
+        await new Promise<void>((r) => {
+          wake = r;
+          wakers.add(r);
+        });
+        if (wake) wakers.delete(wake);
+        wake = null;
+        continue;
+      }
+      if (item.audio) {
+        const url = await item.audio;
+        if (!live()) {
+          if (url) URL.revokeObjectURL(url);
+          break;
+        }
+        if (url) {
+          try {
+            await playUrl(url, rate);
+            continue;
+          } catch (e) {
+            console.warn("Deepgram audio failed to play, using the browser voice:", e);
+          }
+        }
+      }
+      if (hasSynth && live()) await speakOne(item.text, voice, rate);
+    }
+    // drop any prefetched audio we won't play
+    queue.forEach((q) => q.audio?.then((u) => u && URL.revokeObjectURL(u)));
+  })();
+
+  return {
+    push(delta) {
+      buf += delta;
+      let m: RegExpMatchArray | null;
+      while ((m = buf.match(SENTENCE)) || (m = buf.match(LINE))) {
+        enqueue(m[1]);
+        buf = buf.slice(m[0].length);
+      }
+    },
+    end() {
+      enqueue(buf);
+      buf = "";
+      ended = true;
+      wake?.();
+      return loop;
+    },
+    cancel() {
+      if (live()) speakToken++;
+      silenceAll();
+      wake?.();
+    },
+  };
+}
+
 export const browserVoice: VoiceEngine = {
   canListen: !!SR,
-  canSpeak: "speechSynthesis" in window,
+  canSpeak: hasSynth,
 
   listen(onInterim) {
     return new Promise((resolve, reject) => {
@@ -113,26 +209,13 @@ export const browserVoice: VoiceEngine = {
     });
   },
 
-  async speak(text, opts = {}) {
-    if (!text.trim()) return;
-    const token = ++speakToken;
-    audioEl?.pause();
-    if (opts.engine === "deepgram") {
-      try {
-        return await speakDeepgram(text, opts.rate ?? 1, token);
-      } catch (e) {
-        console.warn("Deepgram voice failed, using the browser voice:", e);
-        if (token !== speakToken) return;
-      }
-    }
-    if (!("speechSynthesis" in window)) return;
-    speechSynthesis.cancel();
-    const voice = speechSynthesis.getVoices().find((v) => v.name === opts.voiceName);
-    for (const part of chunks(text)) {
-      if (token !== speakToken) return; // stopped or superseded
-      await speakOne(part, voice, opts.rate ?? 1);
-    }
+  speak(text, opts = {}) {
+    const s = createSpeaker(opts);
+    s.push(text);
+    return s.end();
   },
+
+  createSpeaker,
 
   stop() {
     speakToken++;
@@ -142,7 +225,7 @@ export const browserVoice: VoiceEngine = {
       /* not running */
     }
     recognition = null;
-    audioEl?.pause();
-    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    silenceAll();
+    wakers.forEach((w) => w());
   },
 };

@@ -87,6 +87,57 @@ async function req<T>(method: string, path: string, body?: unknown): Promise<T> 
   return data as T;
 }
 
+/** A stream that failed after (maybe) delivering part of the reply. */
+export class StreamError extends Error {
+  constructor(message: string, public partial: string) {
+    super(message);
+  }
+}
+
+/** POST to an NDJSON streaming endpoint; calls onDelta per chunk and resolves with the full text. */
+async function streamReq(path: string, body: unknown, onDelta: (d: string) => void): Promise<string> {
+  const res = await fetch(path, {
+    method: "POST",
+    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok || !res.body) {
+    const t = await res.text();
+    let data: any = null;
+    try {
+      data = t ? JSON.parse(t) : null;
+    } catch {
+      data = { error: t };
+    }
+    throw new ApiError(res.status, data);
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = "";
+  let text = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let i: number;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i).trim();
+      buf = buf.slice(i + 1);
+      if (!line) continue;
+      const ev = JSON.parse(line);
+      if (typeof ev.delta === "string") {
+        text += ev.delta;
+        onDelta(ev.delta);
+      } else if (typeof ev.error === "string") {
+        throw new StreamError(ev.error, text);
+      } else if (ev.done) {
+        return ev.text ?? text;
+      }
+    }
+  }
+  throw new StreamError("The connection closed before the reply finished.", text);
+}
+
 /** Turns a FastAPI 422 body into one readable line. */
 export function errorText(e: unknown): string {
   if (e instanceof ApiError && Array.isArray(e.body?.detail)) {
@@ -115,8 +166,13 @@ export const api = {
 
   listCalls: () => req<Call[]>("GET", "/api/calls"),
   getCall: (id: number) => req<CallDetail>("GET", `/api/calls/${id}`),
-  startCall: () => req<Answered>("POST", "/api/calls"),
-  acceptCall: (id: number) => req<Answered>("POST", `/api/calls/${id}/accept`),
+  /** defer: return immediately and stream the opening via streamOpening (faster first words). */
+  startCall: (defer = false) => req<Answered>("POST", `/api/calls${defer ? "?defer_opening=1" : ""}`),
+  acceptCall: (id: number, defer = false) => req<Answered>("POST", `/api/calls/${id}/accept${defer ? "?defer_opening=1" : ""}`),
+  streamOpening: (id: number, onDelta: (d: string) => void) => streamReq(`/api/calls/${id}/opening/stream`, undefined, onDelta),
+  streamCallMessage: (id: number, text: string, onDelta: (d: string) => void) =>
+    streamReq(`/api/calls/${id}/message/stream`, { text }, onDelta),
+  streamChat: (text: string, onDelta: (d: string) => void) => streamReq("/api/chat/stream", { text }, onDelta),
   declineCall: (id: number) => req<Call>("POST", `/api/calls/${id}/decline`),
   sendCallMessage: (id: number, text: string) => req<{ reply: string }>("POST", `/api/calls/${id}/message`, { text }),
   hangUp: (id: number) => req<Call>("POST", `/api/calls/${id}/hangup`),

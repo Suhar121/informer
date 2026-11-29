@@ -29,9 +29,21 @@ export default function Chat() {
     setError("");
     setMsgs((m) => [...m, { role: "user", content: t }]);
     setBusy(true);
+    let started = false;
     try {
-      const { reply } = await api.sendChat(t);
-      setMsgs((m) => [...m, { role: "assistant", content: reply }]);
+      await api.streamChat(t, (d) => {
+        if (!started) {
+          started = true;
+          setBusy(false);
+          setMsgs((m) => [...m, { role: "assistant", content: d }]);
+        } else {
+          setMsgs((m) => {
+            const n = [...m];
+            n[n.length - 1] = { ...n[n.length - 1], content: n[n.length - 1].content + d };
+            return n;
+          });
+        }
+      });
     } catch (err) {
       setError(errorText(err));
     }
@@ -41,7 +53,7 @@ export default function Chat() {
   const call = async () => {
     setCalling(true);
     try {
-      const answered = await api.startCall();
+      const answered = await api.startCall(true);
       navigate(`/call/${answered.call.id}`, { state: { answered } });
     } catch (err) {
       setError(errorText(err));

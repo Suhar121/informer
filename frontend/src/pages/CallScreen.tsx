@@ -86,30 +86,64 @@ export default function CallScreen() {
     else listenTurn();
   };
 
-  const handleUser = async (text: string) => {
-    add({ role: "user", content: text });
+  /** Streams one agent turn: text appears as it arrives and each finished sentence is spoken immediately. */
+  const streamTurn = async (run: (onDelta: (d: string) => void) => Promise<string>) => {
     setPhase("thinking");
+    const s = settingsRef.current;
+    const speaker = voice.createSpeaker({ voiceName: s?.voice_name || undefined, rate: s?.voice_rate ?? 1, engine: s?.voice_engine });
+    let started = false;
+    const onDelta = (d: string) => {
+      if (!alive.current) return;
+      if (!started) {
+        started = true;
+        setPhase("speaking");
+        setLines((p) => [...p, { role: "assistant", content: d }]);
+      } else {
+        setLines((p) => {
+          const n = [...p];
+          n[n.length - 1] = { ...n[n.length - 1], content: n[n.length - 1].content + d };
+          return n;
+        });
+      }
+      speaker.push(d);
+    };
     try {
-      const { reply } = await api.sendCallMessage(id, text);
-      add({ role: "assistant", content: reply });
-      await say(reply);
+      await run(onDelta);
     } catch (e) {
-      if (!alive.current) return; // user already hung up
+      if (!alive.current) return speaker.cancel(); // user already hung up
       if (e instanceof ApiError && e.status === 409) {
+        speaker.cancel();
         showToast("The call has ended");
         return finish(false);
       }
-      add({ role: "assistant", content: SORRY });
-      await say(SORRY);
+      if (!started) {
+        speaker.cancel();
+        add({ role: "assistant", content: SORRY });
+        return say(SORRY);
+      }
+      // cut off midway: finish speaking what already arrived
     }
+    await speaker.end();
+    if (alive.current) listenTurn();
+  };
+
+  const handleUser = (text: string) => {
+    add({ role: "user", content: text });
+    return streamTurn((onDelta) => api.streamCallMessage(id, text, onDelta));
   };
 
   const begin = (answered: Answered) => {
     inProgress.current = true;
     setCall(answered.call);
-    const opening = answered.opening ?? SORRY;
-    add({ role: "assistant", content: opening });
-    say(opening);
+    if (answered.opening) {
+      add({ role: "assistant", content: answered.opening });
+      say(answered.opening);
+    } else if (answered.error) {
+      add({ role: "assistant", content: SORRY });
+      say(SORRY);
+    } else {
+      streamTurn((onDelta) => api.streamOpening(id, onDelta)); // deferred opening: stream it
+    }
   };
 
   const finish = async (hangUp = true) => {
@@ -234,7 +268,7 @@ export default function CallScreen() {
     const accept = async () => {
       stopRingtone();
       try {
-        begin(await api.acceptCall(id));
+        begin(await api.acceptCall(id, true));
       } catch (e) {
         showToast(conflictMessage(e) ?? "Couldn't answer the call");
         navigate(`/calls/${id}`, { replace: true });

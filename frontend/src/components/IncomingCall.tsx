@@ -45,7 +45,7 @@ export default function IncomingCall() {
   const accept = async () => {
     clearIncoming();
     try {
-      const answered = await api.acceptCall(id);
+      const answered = await api.acceptCall(id, true);
       navigate(`/call/${id}`, { state: { answered } });
     } catch (e) {
       showToast(conflictMessage(e) ?? "Couldn't answer the call");
