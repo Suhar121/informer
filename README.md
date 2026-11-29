@@ -36,7 +36,12 @@ The first run installs everything and builds the app, then opens http://localhos
 - Without a microphone (or in Firefox) the call switches to typing.
 
 **Limits (v1):** calls only come through while this PC is awake and Chrome/Edge is running.
-Everything runs on `127.0.0.1` with no login, so don't expose port 8000 to a network.
+
+**Network access:** the server listens on `0.0.0.0:8000`, so other devices on your network can open
+`http://<this-PC's-IP>:8000`. There is **no login**: anyone on the same network can read your tasks
+and transcripts and chat using your LLM key. Use it only on a network you trust (not public Wi-Fi).
+Browsers only allow the microphone, notifications and the service worker on `localhost` or HTTPS,
+so on other devices you get chat and tasks but not voice calls until HTTPS is set up.
 
 ## Development
 

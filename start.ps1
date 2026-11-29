@@ -27,6 +27,10 @@ if ($needBuild) {
     } finally { Pop-Location }
 }
 
-Write-Host "Agent Call is running at http://localhost:8000  (Ctrl+C to stop)"
+$lan = (Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+    Where-Object { $_.IPAddress -notlike "127.*" -and $_.IPAddress -notlike "169.254.*" } | Select-Object -First 1).IPAddress
+Write-Host "Agent Call is running (Ctrl+C to stop)"
+Write-Host "  This PC:        http://localhost:8000   (use this one: mic and notifications need it)"
+if ($lan) { Write-Host "  Other devices:  http://${lan}:8000  (chat/tasks work; mic & notifications need HTTPS there)" }
 Start-Process "http://localhost:8000"
-& $py -m uvicorn --factory app.main:create_app --app-dir (Join-Path $root "backend") --host 127.0.0.1 --port 8000
+& $py -m uvicorn --factory app.main:create_app --app-dir (Join-Path $root "backend") --host 0.0.0.0 --port 8000

@@ -9,16 +9,20 @@ router = APIRouter()
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
 
 
-def _origin_ok(origin: str | None) -> bool:
-    """Browsers always send Origin on WebSockets; only this app's own pages may listen."""
+def _origin_ok(origin: str | None, host: str | None) -> bool:
+    """Browsers always send Origin on WebSockets; only this app's own pages may listen.
+    Allowed: localhost pages (incl. the Vite dev server), or a page served by this same host (LAN access)."""
     if not origin:
-        return True  # non-browser client on this machine
-    return urlparse(origin).hostname in LOCAL_HOSTS
+        return True  # non-browser client
+    parsed = urlparse(origin)
+    if parsed.hostname in LOCAL_HOSTS:
+        return True
+    return bool(host) and parsed.netloc.lower() == host.lower()
 
 
 @router.websocket("/ws")
 async def events(ws: WebSocket):
-    if not _origin_ok(ws.headers.get("origin")):
+    if not _origin_ok(ws.headers.get("origin"), ws.headers.get("host")):
         await ws.close(code=1008)
         return
     h = hub_mod.hub

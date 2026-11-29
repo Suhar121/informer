@@ -143,6 +143,12 @@ def test_ws_rejects_foreign_origin(client):
 
     with client.websocket_connect("/ws", headers={"origin": "http://localhost:5173"}):
         pass
+    # Opened from another device on the LAN: page origin matches the server's Host
+    with client.websocket_connect("/ws", headers={"origin": "http://192.168.1.20:8000", "host": "192.168.1.20:8000"}):
+        pass
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws", headers={"origin": "http://192.168.1.99:8000", "host": "192.168.1.20:8000"}) as ws:
+            ws.receive_text()
     with pytest.raises(WebSocketDisconnect):
         with client.websocket_connect("/ws", headers={"origin": "https://evil.example"}) as ws:
             ws.receive_text()

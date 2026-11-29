@@ -4,7 +4,7 @@
     {
       "name": "backend",
       "runtimeExecutable": "C:\\Users\\suhar\\AppData\\Local\\Temp\\claude\\d4fa68b213c08f2f\\9f955f6b-51c2-4a96-9922-975ababe3e7a\\scratchpad\\venv\\Scripts\\python.exe",
-      "runtimeArgs": ["-m", "uvicorn", "--factory", "app.main:create_app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "8000"],
+      "runtimeArgs": ["-m", "uvicorn", "--factory", "app.main:create_app", "--app-dir", "backend", "--host", "0.0.0.0", "--port", "8000"],
       "port": 8000
     },
     {
