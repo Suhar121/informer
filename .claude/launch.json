@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "backend",
+      "runtimeExecutable": "C:\\Users\\suhar\\AppData\\Local\\Temp\\claude\\d4fa68b213c08f2f\\9f955f6b-51c2-4a96-9922-975ababe3e7a\\scratchpad\\venv\\Scripts\\python.exe",
+      "runtimeArgs": ["-m", "uvicorn", "--factory", "app.main:create_app", "--app-dir", "backend", "--host", "127.0.0.1", "--port", "8000"],
+      "port": 8000
+    },
+    {
+      "name": "frontend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "frontend", "run", "dev"],
+      "port": 5173
+    }
+  ]
+}
